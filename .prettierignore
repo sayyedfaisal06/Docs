@@ -1,0 +1,12 @@
+node_modules
+dist
+build
+coverage
+test-results
+playwright-report
+blob-report
+.next
+.turbo
+pnpm-lock.yaml
+docs
+**/routeTree.gen.ts

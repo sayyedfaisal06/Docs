@@ -1,0 +1,6 @@
+/*
+ * Global styles: the shared tokens and reset.
+ * The app is light mode only. There are intentionally no dark-mode overrides.
+ */
+
+@import '@inkwell/ui/base.css';

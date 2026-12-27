@@ -1,0 +1,17 @@
+node_modules
+dist
+.turbo
+.tanstack
+test-results
+playwright-report
+blob-report
+.env
+.env.*
+!.env.example
+.DS_Store
+*.log
+
+
+# Embedded Postgres (apps/server without DATABASE_URL)
+apps/server/data
+.vercel
