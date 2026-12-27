@@ -1,5 +1,5 @@
 import { DocModel } from './model.ts';
-import { LINE_BREAK, PAGE_BREAK, PARAGRAPH_END, SECTION_START } from './mutations.ts';
+import { LINE_BREAK, PARAGRAPH_END, SECTION_START } from './mutations.ts';
 import type { Mutation } from './mutations.ts';
 import { PARAGRAPH_KEYS, resolveParagraph, TEXT_KEYS, toStyleMap } from './styles.ts';
 import type { ListType, NamedStyle, ParagraphStyle, StyleMap, TextStyle } from './styles.ts';
@@ -113,7 +113,23 @@ export function sliceFromHtml(html: string): Mutation[] | null {
       // Not a slice after all: read the HTML.
     }
   }
-  return readHtml(doc.body);
+  return readHtml(doc.body, 'inline')?.slice ?? null;
+}
+
+/**
+ * HTML as the whole content of a new document: the mutations that fill an empty one. Null if there's
+ * nothing in it. `spaces` says whether spaces and tabs count as they are, or as HTML shows them.
+ */
+export function documentFromHtml(html: string, spaces: 'kept' | 'trimmed'): Mutation[] | null {
+  const read = readHtml(new DOMParser().parseFromString(html, 'text/html').body, spaces);
+  if (!read) return null;
+  const ops = read.slice.map((op) => shift(op, 1));
+  // The last paragraph ends with the mark an empty document has, now after the text.
+  const end = 1 + sliceText(read.slice).length;
+  if (Object.keys(read.last).length > 0) {
+    ops.push({ ty: 'as', st: 'paragraph', si: end, ei: end, sm: read.last });
+  }
+  return ops;
 }
 
 /** A slice from the clipboard, if it is one (inserted text first, then styles inside it). */
@@ -165,6 +181,12 @@ interface ReadParagraph {
   style: ParagraphStyle;
 }
 
+/** Classes import gives a Word document's title and subtitle, which HTML has no tags for. */
+export const TITLE_CLASS = 'doc-title';
+export const SUBTITLE_CLASS = 'doc-subtitle';
+/** A checklist item's box, as Markdown gives it. */
+const CHECKBOX = ':scope > input[type=checkbox], :scope > p > input[type=checkbox]';
+
 const BLOCKS = new Set([
   'P',
   'DIV',
@@ -184,7 +206,15 @@ const BLOCKS = new Set([
   'FOOTER',
 ]);
 
-function readHtml(body: HTMLElement): Mutation[] | null {
+/**
+ * HTML read as a slice, and the paragraph style of its last paragraph (which has no mark in it).
+ * Pasted HTML may be part of a line (`inline`), so spaces at its ends count; in a document's they
+ * don't (`trimmed`), unless all of them do (`kept`).
+ */
+function readHtml(
+  body: HTMLElement,
+  spaces: 'inline' | 'kept' | 'trimmed',
+): { slice: Mutation[]; last: StyleMap } | null {
   const paragraphs: ReadParagraph[] = [];
   let current: ReadParagraph | null = null;
   const open = (style: ParagraphStyle) => {
@@ -192,13 +222,23 @@ function readHtml(body: HTMLElement): Mutation[] | null {
     paragraphs.push(current);
     return current;
   };
+  const trimEnd = (pre: boolean) => {
+    if (current && !pre && spaces === 'trimmed') current.text = current.text.replace(/ +$/, '');
+  };
+  const close = (pre: boolean) => {
+    trimEnd(pre);
+    current = null;
+  };
   // Lists get an id each, and their items a level by how deep the list is.
   const lists = new Map<Element, { id: string; type: ListType; level: number }>();
 
   const walk = (node: Node, text: TextStyle, paragraph: ParagraphStyle, pre: boolean) => {
     if (node.nodeType === Node.TEXT_NODE) {
-      let value = node.textContent ?? '';
-      if (!pre) value = value.replace(/\s+/g, ' ');
+      // Characters the model gives a meaning to aren't text; lines of preformatted text are kept.
+      let value = (node.textContent ?? '').replaceAll(SECTION_START, '');
+      if (pre) value = value.replace(/[\v\f]/g, '').replace(/\r\n?|\n/g, LINE_BREAK);
+      else value = value.replace(/\s+/g, ' ');
+      if (!pre && spaces === 'trimmed' && !current?.text) value = value.trimStart();
       if (!value || (!pre && value === ' ' && !current?.text)) return;
       const target: ReadParagraph = current ?? open(paragraph);
       target.runs.push({ at: target.text.length, style: text });
@@ -214,6 +254,16 @@ function readHtml(body: HTMLElement): Mutation[] | null {
     }
     const style = { ...text, ...inlineStyle(node) };
     let block = paragraph;
+    // A table's rows are paragraphs, with tabs between cells.
+    if ((tag === 'TD' || tag === 'TH') && node.previousElementSibling) {
+      trimEnd(pre);
+      (current ?? open(paragraph)).text += '\t';
+    }
+    const inCell = tag === 'P' && !!node.parentElement?.matches('td, th');
+    if (inCell && node.previousElementSibling) {
+      (current ?? open(paragraph)).text += LINE_BREAK;
+    }
+    const isBlock = BLOCKS.has(tag) && !inCell;
     if (tag === 'UL' || tag === 'OL') {
       const parent = node.parentElement?.closest('ul, ol');
       const level = parent ? Math.min(8, (lists.get(parent)?.level ?? -1) + 1) : 0;
@@ -223,10 +273,12 @@ function readHtml(body: HTMLElement): Mutation[] | null {
         level,
       });
     }
-    if (BLOCKS.has(tag)) {
+    if (isBlock) {
       block = { ...paragraph };
       const heading = /^H([1-6])$/.exec(tag);
       if (heading) block.namedStyle = `h${heading[1]}` as NamedStyle;
+      if (node.classList.contains(TITLE_CLASS)) block.namedStyle = 'title';
+      if (node.classList.contains(SUBTITLE_CLASS)) block.namedStyle = 'subtitle';
       const align = node.style.textAlign;
       if (align === 'center' || align === 'right' || align === 'justify') block.align = align;
       if (tag === 'LI') {
@@ -237,13 +289,20 @@ function readHtml(body: HTMLElement): Mutation[] | null {
             listId: list.id,
             listLevel: list.level || undefined,
           });
+        const box = node.querySelector<HTMLInputElement>(CHECKBOX);
+        if (box) Object.assign(block, { list: 'check', checked: box.checked || undefined });
       }
-      current = null;
+      close(pre);
     }
     for (const child of node.childNodes) walk(child, style, block, pre || tag === 'PRE');
-    if (BLOCKS.has(tag)) current = null;
+    if (isBlock) {
+      // Preformatted text usually ends its last line, which isn't one more line.
+      const last = paragraphs[paragraphs.length - 1];
+      if (tag === 'PRE' && last?.text.endsWith(LINE_BREAK)) last.text = last.text.slice(0, -1);
+      close(pre || tag === 'PRE');
+    }
   };
-  walk(body, {}, {}, false);
+  walk(body, {}, {}, spaces === 'kept');
 
   const kept = paragraphs.filter((p, i) => p.text.trim() || i < paragraphs.length - 1);
   if (kept.length === 0) return null;
@@ -253,7 +312,8 @@ function readHtml(body: HTMLElement): Mutation[] | null {
     const start = text.length;
     text += paragraph.text;
     paragraph.runs.forEach((run, r) => {
-      const end = start + (paragraph.runs[r + 1]?.at ?? paragraph.text.length) - 1;
+      const next = paragraph.runs[r + 1]?.at ?? paragraph.text.length;
+      const end = start + Math.min(next, paragraph.text.length) - 1;
       const sm = toStyleMap(run.style);
       if (Object.keys(sm).length > 0 && start + run.at <= end) {
         styles.push({ ty: 'as', st: 'text', si: start + run.at, ei: end, sm });
@@ -269,7 +329,10 @@ function readHtml(body: HTMLElement): Mutation[] | null {
     }
   });
   if (!text) return null;
-  return [{ ty: 'is', ibi: 0, s: text.replace(PAGE_BREAK, '') }, ...styles];
+  return {
+    slice: [{ ty: 'is', ibi: 0, s: text }, ...styles],
+    last: toStyleMap(kept[kept.length - 1].style),
+  };
 }
 
 /** The formatting an element gives its text (its tag, and its inline style). */
@@ -280,6 +343,7 @@ function inlineStyle(element: HTMLElement): TextStyle {
   if (tag === 'I' || tag === 'EM') style.italic = true;
   if (tag === 'U' || tag === 'INS') style.underline = true;
   if (tag === 'S' || tag === 'STRIKE' || tag === 'DEL') style.strikethrough = true;
+  if (tag === 'CODE' || tag === 'PRE') style.fontFamily = 'Courier New';
   if (tag === 'SUP') style.verticalAlign = 'superscript';
   if (tag === 'SUB') style.verticalAlign = 'subscript';
   const css = element.style;

@@ -14,6 +14,7 @@ import {
   unsharePerson,
 } from '../lib/documents.ts';
 import type { ListedDocument } from '../lib/documents.ts';
+import { IMPORT_ACCEPT, IMPORT_HINT, importDocument, ImportError } from '../lib/import.ts';
 import { forgetOpened, openedTimes } from '../lib/recent.ts';
 import { documentsQuery } from './documents-query.ts';
 import styles from './Home.module.css';
@@ -114,6 +115,11 @@ export function Home() {
     onSuccess: ({ id }) =>
       navigate({ to: '/document/d/$documentId/edit', params: { documentId: id } }),
   });
+  const importFile = useMutation({
+    mutationFn: importDocument,
+    onSuccess: () => void invalidate(),
+  });
+  const fileRef = useRef<HTMLInputElement>(null);
   const invalidate = () => queryClient.invalidateQueries({ queryKey: documentsQuery.queryKey });
   const rename = useMutation({
     mutationFn: ({ id, title }: { id: string; title: string }) => renameDocument(id, title),
@@ -189,20 +195,72 @@ export function Home() {
           <h2 id="start-new" className={styles.templatesTitle}>
             Start a new document
           </h2>
-          <button
-            type="button"
-            className={styles.template}
-            disabled={create.isPending}
-            onClick={() => create.mutate()}
-          >
-            <span className={styles.templateImage}>
-              <Icon name="add" size={64} />
-            </span>
-            <span className={styles.templateLabel}>Blank document</span>
-          </button>
+          <div className={styles.templateRow}>
+            <button
+              type="button"
+              className={styles.template}
+              disabled={create.isPending}
+              onClick={() => {
+                importFile.reset();
+                create.mutate();
+              }}
+            >
+              <span className={styles.templateImage}>
+                <Icon name="add" size={64} />
+              </span>
+              <span className={styles.templateLabel}>Blank document</span>
+            </button>
+            <button
+              type="button"
+              className={styles.template}
+              disabled={importFile.isPending}
+              aria-describedby="import-hint"
+              onClick={() => fileRef.current?.click()}
+            >
+              <span className={styles.templateImage}>
+                <Icon name="upload" size={56} />
+              </span>
+              <span className={styles.templateLabel}>
+                {importFile.isPending ? 'Importing…' : 'Import a file'}
+              </span>
+              <span id="import-hint" className={styles.templateHint}>
+                {IMPORT_HINT}
+              </span>
+            </button>
+            <input
+              ref={fileRef}
+              type="file"
+              accept={IMPORT_ACCEPT}
+              aria-label="File to import"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                // So picking the same file again (say, once it's fixed) counts as a change.
+                event.target.value = '';
+                if (!file) return;
+                create.reset();
+                importFile.mutate(file, {
+                  // Only if this page is still open: they may have gone on to another document.
+                  onSuccess: ({ id }) =>
+                    navigate({ to: '/document/d/$documentId/edit', params: { documentId: id } }),
+                });
+              }}
+            />
+          </div>
+          <p className={styles.importNote}>
+            Importing makes a new document with the file&apos;s headings, bold, italic, underline
+            and lists. Pictures, link addresses and table layout aren&apos;t kept.
+          </p>
           {create.isError && (
             <p className={styles.error} role="alert">
               The document couldn&apos;t be made. Try again.
+            </p>
+          )}
+          {importFile.isError && (
+            <p className={styles.error} role="alert">
+              {importFile.error instanceof ImportError
+                ? importFile.error.message
+                : 'The file couldn’t be imported. Check your connection and try again.'}
             </p>
           )}
         </div>

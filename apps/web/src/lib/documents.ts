@@ -70,6 +70,23 @@ export async function createDocument(title?: string): Promise<DocumentSummary> {
   return data;
 }
 
+/** A new document with content: `ops` fill an empty one, as its first revision. */
+export async function createDocumentWith(title: string, ops: Mutation[]): Promise<DocumentSummary> {
+  const document = await createDocument(title);
+  try {
+    await api.post(`${base}/${encodeURIComponent(document.id)}/save`, {
+      sessionId: 'import',
+      baseRevision: 0,
+      bundles: [ops],
+    });
+  } catch (error) {
+    // Don't leave an empty document behind.
+    await deleteDocument(document.id).catch(() => {});
+    throw error;
+  }
+  return document;
+}
+
 export async function loadDocument(id: string): Promise<LoadedDocument> {
   const { data } = await api.get<LoadedDocument>(`${base}/${encodeURIComponent(id)}`);
   return data;
