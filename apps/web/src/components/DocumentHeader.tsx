@@ -136,9 +136,14 @@ export function DocumentActions() {
         </ul>
       )}
       {(access === 'owner' || access === 'editor') && (
-        <button type="button" className={styles.share} onClick={() => setSharing(true)}>
+        <button
+          type="button"
+          className={styles.share}
+          aria-label="Share"
+          onClick={() => setSharing(true)}
+        >
           <Icon name="lock" />
-          Share
+          <span>Share</span>
         </button>
       )}
       <AccountButton className={`${styles.avatar} ${styles.me}`} />

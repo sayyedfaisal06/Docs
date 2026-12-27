@@ -71,6 +71,10 @@
 
 .statusText {
   white-space: nowrap;
+
+  @media (width <= 640px) {
+    display: none;
+  }
 }
 
 .actions {
@@ -80,6 +84,12 @@
   height: 60px;
   margin-left: auto;
   padding-left: 16px;
+
+  @media (width <= 640px) {
+    /* As tall as the title, so the menus have the row under it. */
+    height: 36px;
+    padding-left: 4px;
+  }
 }
 
 .people {
@@ -132,6 +142,17 @@
 
   &:hover {
     background: #b2d7ef;
+  }
+
+  /* On a phone, only the icon: the menus need the room. */
+  @media (width <= 640px) {
+    height: 32px;
+    margin-right: 0;
+    padding: 0 6px;
+
+    & > span {
+      display: none;
+    }
   }
 }
 

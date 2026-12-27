@@ -18,6 +18,9 @@ export function OpenError({ error, lost = false }: { error?: unknown; lost?: boo
 
   useEffect(() => {
     document.title = noAccess ? 'You need access' : 'Couldn’t open the document';
+    return () => {
+      document.title = 'Inkwell';
+    };
   }, [noAccess]);
 
   return (
