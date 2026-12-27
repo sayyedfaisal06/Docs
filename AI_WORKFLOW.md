@@ -2,20 +2,26 @@
 
 ## Tools
 
-I used **Claude Code** (Claude Opus) in its desktop app, for code, tests, deployment and first drafts of these documents. It could run commands and use a browser, so it tested the app as well as writing it.
+I used **Claude Code** (Claude Opus) in its desktop app, for code, tests, deployment and the first drafts of these documents. It could run commands and use a browser, so it did most of the testing too.
 
-I split the work into steps and approved each one before the next: base, storage and live updates, deployment, sharing, import, tests and polish, documents. I made the product and infrastructure choices, entered the database password and keys myself, and approved each push.
+The work was split into steps, and I gave the go-ahead for each one and for each push.
+
+- **I decided** to use Vercel and Supabase, with Supabase Realtime for live updates. I entered the database password and keys myself.
+- **Claude proposed** most of the detailed design, such as how sharing and import behave, and I approved it step by step.
 
 ## Where AI sped things up
 
-- **Reusing earlier work.** The project starts from my own `google-clone` repository. AI worked out which parts to keep and moved them from SQLite and in-memory live connections to Postgres and Supabase Realtime.
+- **Storage and live updates.** It wrote the Postgres storage and the Supabase Realtime connection, and got both running on Vercel.
 - **Checking with several people.** It drove the app as two accounts at once, to test live edits, cursors and changing roles.
-- **Edge cases.** It wrote tests for lost replies, late messages and damaged files that I wouldn't have had time for by hand.
+- **Edge cases.** It wrote tests for lost replies, late messages and damaged files, which are slow to set up by hand.
 
 ## What was changed or rejected
 
-- **The base's live updates** kept open connections in one server's memory. That can't work on Vercel, so it was replaced with Supabase Realtime.
-- **Invitations for people without an account** were rejected. Emails aren't verified, so anyone could claim an invitation by signing up with that address.
+I found the first problem below. Claude found the others while designing, testing or checking its own work.
+
+- **Sign-up didn't work** when I first tried it: the app couldn't reach its server, because both were using the same port setting. The server now has a setting of its own.
+- **Live updates held open by our own server** were rejected. Vercel functions can't keep connections open, so Supabase Realtime does that part.
+- **Invitations for people without an account** were left out. Emails aren't verified, so anyone could claim an invitation by signing up with that address.
 - **Sending document text over the live channel** was avoided. The channel only says that something changed, and the API checks access.
 - **A lost save could lose text.** If a save's reply never arrived, text typed afterwards could disappear. This was found in testing and fixed.
 - **A finished import took you away** from a document you had opened meanwhile. It now stays in the background.

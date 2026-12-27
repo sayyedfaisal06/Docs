@@ -103,9 +103,3 @@ Import the repository with the **Other** preset (the rest comes from `vercel.jso
 | `apps/server` | The Express API, database schema and seed                                               |
 | `packages/ui` | Sign-in pages, icons and other shared pieces                                            |
 | `api`         | The API's entry point on Vercel                                                         |
-
-## Where the code comes from
-
-This project started from my own earlier repository, `google-clone`, rather than from nothing. The editor engine (canvas drawing, text layout, formatting, merging of simultaneous edits) and the base of the interface and sign-in come from there.
-
-New or rewritten for this assignment: the Postgres storage, sharing and roles for documents, live updates over Supabase, file import, the demo data, deployment, and the tests for documents, sharing, import and live editing. The [AI workflow note](AI_WORKFLOW.md) says how AI was used.
