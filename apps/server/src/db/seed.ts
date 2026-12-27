@@ -1,13 +1,15 @@
-import { connectPostgres } from './database.js';
+import { connectPostgres, embeddedPostgres } from './database.js';
 import { seedDemo } from './demo.js';
 
-/** Adds the demo accounts and documents to the database at DATABASE_URL: `pnpm db:seed`. */
+/**
+ * Adds the demo accounts and documents: `pnpm db:seed`. They go in the database at DATABASE_URL, or
+ * without one in the server's embedded Postgres (which only one program can have open: stop the
+ * server first).
+ */
 const url = process.env.DATABASE_URL;
-if (!url) {
-  console.error('Set DATABASE_URL in apps/server/.env first (see .env.example).');
-  process.exit(1);
-}
-const db = connectPostgres(url, 1);
+const db = url
+  ? connectPostgres(url, 1)
+  : embeddedPostgres(process.env.EMBEDDED_DATABASE_PATH ?? 'data/postgres');
 try {
   for (const line of await seedDemo(db)) console.log(line);
 } catch (error) {
