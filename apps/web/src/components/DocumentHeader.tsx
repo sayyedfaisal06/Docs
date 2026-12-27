@@ -5,6 +5,7 @@ import { Icon } from '@inkwell/ui/Icon';
 import type { IconName } from '@inkwell/ui/Icon';
 import { initials } from '@inkwell/ui/user';
 
+import { ShareDialog } from './ShareDialog.tsx';
 import type { SaveStatus } from '../lib/sync.ts';
 import { useDocument } from './document-context.ts';
 import styles from './DocumentHeader.module.css';
@@ -23,7 +24,7 @@ const STATUS: Record<SaveStatus, { icon: IconName; label: string }> = {
  */
 export function DocumentTitle() {
   const { sync, run } = useDocument();
-  const { title, status, savedAt } = useSyncExternalStore(sync.subscribe, sync.getState);
+  const { title, access, status, savedAt } = useSyncExternalStore(sync.subscribe, sync.getState);
   const [draft, setDraft] = useState<string | null>(null);
   const [justSaved, setJustSaved] = useState(false);
 
@@ -55,6 +56,7 @@ export function DocumentTitle() {
     }
   }
 
+  const readOnly = access === 'viewer';
   const value = draft ?? title;
   const shown = STATUS[status];
   const text = status === 'saved' ? (justSaved ? shown.label : null) : shown.label;
@@ -65,13 +67,15 @@ export function DocumentTitle() {
         <input
           id={TITLE_INPUT_ID}
           className={styles.title}
-          aria-label="Rename"
-          title="Rename"
+          aria-label={readOnly ? 'Title' : 'Rename'}
+          title={readOnly ? title : 'Rename'}
+          readOnly={readOnly}
           value={value}
           size={1}
           maxLength={200}
           spellCheck={false}
           onFocus={(event) => {
+            if (readOnly) return;
             setDraft(title);
             event.currentTarget.select();
           }}
@@ -94,10 +98,11 @@ export function DocumentTitle() {
   );
 }
 
-/** The header's right side, as in Google Docs: who else has the document open, and the account. */
+/** The header's right side: who else has the document open, Share (not for viewers), the account. */
 export function DocumentActions() {
-  const { sync } = useDocument();
-  const { collaborators } = useSyncExternalStore(sync.subscribe, sync.getState);
+  const { sync, run } = useDocument();
+  const { title, access, collaborators } = useSyncExternalStore(sync.subscribe, sync.getState);
+  const [sharing, setSharing] = useState(false);
   // One avatar per person, however many tabs they have open.
   const people = [...new Map(collaborators.map((c) => [c.user.id, c])).values()];
   const shown = people.slice(0, 4);
@@ -130,7 +135,25 @@ export function DocumentActions() {
           )}
         </ul>
       )}
+      {(access === 'owner' || access === 'editor') && (
+        <button type="button" className={styles.share} onClick={() => setSharing(true)}>
+          <Icon name="lock" />
+          Share
+        </button>
+      )}
       <AccountButton className={`${styles.avatar} ${styles.me}`} />
+      {sharing && access && (
+        <ShareDialog
+          documentId={sync.documentId}
+          title={title}
+          canShare={access === 'owner'}
+          onChange={() => sync.sharingChanged()}
+          onClose={() => {
+            setSharing(false);
+            run(() => {});
+          }}
+        />
+      )}
     </div>
   );
 }

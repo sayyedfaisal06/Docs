@@ -51,7 +51,7 @@ export function createApp(config: Env, services: AppServices) {
     createRateLimiter({ RATE_LIMIT_WINDOW_MS: 60_000, RATE_LIMIT_MAX: config.API_RATE_LIMIT_MAX }),
     signedIn,
     express.json({ limit: config.API_BODY_LIMIT }),
-    createDocumentsRouter(services.documents),
+    createDocumentsRouter(services.documents, services.users),
   );
 
   app.use(createRateLimiter(config));

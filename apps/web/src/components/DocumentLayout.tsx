@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
+import { Icon } from '@inkwell/ui/Icon';
 
 import { DocumentEditor } from '../editor/DocumentEditor.tsx';
 import { printDocument } from '../lib/export.ts';
@@ -36,7 +37,8 @@ function storeRuler(shown: boolean) {
  * the menus" does; ⌘P prints the document and ⌘⇧C counts its words, as in Google Docs.
  */
 export function DocumentLayout() {
-  const { editor, setView, run } = useDocument();
+  const { editor, sync, setView, run } = useDocument();
+  const viewer = useSyncExternalStore(sync.subscribe, () => sync.getState().access === 'viewer');
   const [menusHidden, setMenusHidden] = useState(false);
   const [wordCount, setWordCount] = useState(false);
   const [showRuler, setShowRuler] = useState(storedRuler);
@@ -86,9 +88,17 @@ export function DocumentLayout() {
           <DocumentActions />
         </header>
       )}
-      <Toolbar className={styles.toolbar} menusHidden={menusHidden} onToggleMenus={toggleMenus} />
+      {viewer ? (
+        <div className={styles.viewOnly} role="status">
+          <Icon name="visibility" />
+          <strong>View only</strong>
+          <span>Ask the owner if you need to make changes.</span>
+        </div>
+      ) : (
+        <Toolbar className={styles.toolbar} menusHidden={menusHidden} onToggleMenus={toggleMenus} />
+      )}
       <main className={styles.main}>
-        <DocumentEditor editor={editor} showRuler={showRuler} onView={setView} />
+        <DocumentEditor editor={editor} readOnly={viewer} showRuler={showRuler} onView={setView} />
       </main>
       {wordCount && (
         <WordCount

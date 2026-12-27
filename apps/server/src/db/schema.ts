@@ -51,9 +51,19 @@ export const SCHEMA = `
     updated_at BIGINT NOT NULL
   );
 
+  CREATE TABLE IF NOT EXISTS document_shares (
+    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('viewer', 'editor')),
+    created_at BIGINT NOT NULL,
+    PRIMARY KEY (document_id, user_id)
+  );
+  CREATE INDEX IF NOT EXISTS document_shares_by_user ON document_shares (user_id);
+
   ALTER TABLE users ENABLE ROW LEVEL SECURITY;
   ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
   ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
   ALTER TABLE document_operations ENABLE ROW LEVEL SECURITY;
   ALTER TABLE document_thumbnails ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE document_shares ENABLE ROW LEVEL SECURITY;
 `;

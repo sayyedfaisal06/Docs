@@ -9,11 +9,14 @@
 /* A grid cell holding the input and, invisibly, its text: the input takes the text's width. */
 .titleSizer {
   display: inline-grid;
+  /* Narrower than the title when there's no room, so it doesn't run under the save status. */
+  grid-template-columns: minmax(0, 1fr);
   min-width: 40px;
   max-width: 100%;
 
   &::after {
     content: attr(data-value) ' ';
+    overflow: hidden;
     visibility: hidden;
     white-space: pre;
   }
@@ -112,6 +115,24 @@
   padding: 0;
   background: var(--color-accent);
   cursor: pointer;
+}
+
+.share {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 40px;
+  margin-right: 8px;
+  padding: 0 24px 0 16px;
+  border: 0;
+  border-radius: 20px;
+  background: #c2e7ff;
+  color: #001d35;
+  font: 500 14px var(--font-ui);
+
+  &:hover {
+    background: #b2d7ef;
+  }
 }
 
 .srOnly {

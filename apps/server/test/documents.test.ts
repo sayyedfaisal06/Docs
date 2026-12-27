@@ -89,7 +89,7 @@ describe('documents', () => {
       { revision: 1, sessionId: 'tab-1', ops: [insert('first')] },
     ]);
     const none = await agent.get(`/api/documents/${id}/changes?since=1`).expect(200);
-    expect(none.body).toEqual({ title: 'Untitled document', operations: [] });
+    expect(none.body).toMatchObject({ title: 'Untitled document', operations: [] });
   });
 
   it('let exactly one of many simultaneous saves through', async () => {
@@ -126,7 +126,7 @@ describe('documents', () => {
     expect(Buffer.compare(res.body as Buffer, image)).toBe(0);
   });
 
-  it('are hidden from everyone but their owner', async () => {
+  it('are hidden from everyone they are not shared with', async () => {
     const app = newApp();
     const adas = await signUp(app, ada);
     const bobs = await signUp(app, bob);

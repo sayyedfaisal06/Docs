@@ -9,11 +9,12 @@ import styles from './OpenError.module.css';
 
 /**
  * A document that couldn't be opened: "You need access" (as Google Docs says) when the account signed in
- * has no access to it (or it doesn't exist), else that it couldn't be loaded.
+ * has no access to it (or it doesn't exist), or `lost` it while the document was open; else that it
+ * couldn't be loaded.
  */
-export function OpenError({ error }: { error: unknown }) {
+export function OpenError({ error, lost = false }: { error?: unknown; lost?: boolean }) {
   const router = useRouter();
-  const noAccess = isAxiosError(error) && error.response?.status === 404;
+  const noAccess = lost || (isAxiosError(error) && error.response?.status === 404);
 
   useEffect(() => {
     document.title = noAccess ? 'You need access' : 'Couldn’t open the document';
@@ -29,7 +30,9 @@ export function OpenError({ error }: { error: unknown }) {
         {noAccess ? (
           <>
             <p className={styles.text}>
-              Only its owner can open it. Switch to the account that made it.
+              {lost
+                ? 'This document was deleted, or is no longer shared with you.'
+                : 'Ask the owner to share it with you, or switch to an account that has access.'}
             </p>
             <p className={styles.text}>You’re signed in as {currentUser().email}.</p>
           </>

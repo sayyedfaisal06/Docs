@@ -7,6 +7,7 @@ import type { Env } from '../src/config/env.js';
 import { embeddedPostgres } from '../src/db/database.js';
 
 export const ada = { name: 'Ada Lovelace', email: 'ada@example.com', password: 'correct horse' };
+export const cleo = { name: 'Cleo', email: 'cleo@example.com', password: 'paper lantern' };
 export const bob = { name: 'Bob', email: 'bob@example.com', password: 'battery staple' };
 
 /** Makes apps on one in-memory Postgres per test file, emptied before each test. */

@@ -53,6 +53,27 @@ export const LINE_SPACINGS = [
   { value: 2, label: 'Double' },
 ];
 
+/** The commands that change the document, in the menus that also have others. */
+const EDITING = new Set([
+  'Rename',
+  'Undo',
+  'Redo',
+  'Cut',
+  'Paste',
+  'Paste without formatting',
+  'Delete',
+]);
+
+/** A menu as someone who can't edit gets it (none at all, if everything in it edits). */
+function viewingOnly(menu: Menu): Menu[] {
+  if (menu.label === 'Insert' || menu.label === 'Format') return [];
+  const items = menu.items
+    .filter((item) => item === 'separator' || !EDITING.has(item.label))
+    // Separators only between items.
+    .filter((item, i, all) => item !== 'separator' || (i > 0 && all[i - 1] !== 'separator'));
+  return [{ ...menu, items }];
+}
+
 /** What the menus do outside the document (the page's own settings and dialogs). */
 export interface MenuHandlers {
   onWordCount: () => void;
@@ -72,10 +93,11 @@ export function useMenus(handlers: MenuHandlers): Menu[] {
   const state = useSyncExternalStore(editor.subscribe, editor.getState);
   const { format } = state;
   const title = useSyncExternalStore(sync.subscribe, () => sync.getState().title);
+  const viewer = useSyncExternalStore(sync.subscribe, () => sync.getState().access === 'viewer');
 
   const fileName = title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Untitled document';
 
-  return [
+  const menus: Menu[] = [
     {
       label: 'File',
       items: [
@@ -399,6 +421,7 @@ export function useMenus(handlers: MenuHandlers): Menu[] {
       ],
     },
   ];
+  return viewer ? menus.flatMap(viewingOnly) : menus;
 
   /** Edit > Paste: the browser asks first, as reading the clipboard needs permission. */
   async function paste(plain: boolean) {

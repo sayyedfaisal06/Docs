@@ -9,7 +9,7 @@ import type { Mutation } from '../editor/mutations.ts';
 import { firstPageThumbnail } from '../editor/render.ts';
 import { transformLists, transformPosition } from '../editor/transform.ts';
 import { loadChanges, renameDocument } from './documents.ts';
-import type { LoadedDocument, SavedChanges } from './documents.ts';
+import type { Access, LoadedDocument, SavedChanges } from './documents.ts';
 import { openLiveChannel } from './live.ts';
 import type { LiveChannel, LiveSession, PresenceSelection } from './live.ts';
 
@@ -45,6 +45,8 @@ export type SaveStatus = 'saved' | 'saving' | 'offline';
 
 export interface SyncState {
   title: string;
+  /** What we may do with the document: null once it's no longer shared with us (or is gone). */
+  access: Access | null;
   status: SaveStatus;
   /** When changes were last all saved (after saving some), for the status after the title. */
   savedAt: number | null;
@@ -89,7 +91,9 @@ export class SyncClient {
   #saveTimer = 0;
   #retries = 0;
   #failed = false;
-  readonly #channelKey: string;
+  /** A save was refused for want of access: what we have now is on its way. */
+  #denied = false;
+  #channelKey: string;
   #live: LiveChannel | null = null;
   #liveConnected = false;
   /** Others' cursors in text we don't have yet, by session: shown once it's been read. */
@@ -117,7 +121,14 @@ export class SyncClient {
     this.#revision = loaded.revision;
     this.#snapshotRevision = loaded.snapshotRevision;
     this.#hasThumbnail = loaded.thumbnailAt !== null;
-    this.#state = { title: loaded.title, status: 'saved', savedAt: null, collaborators: [] };
+    this.editor.readOnly = loaded.access === 'viewer';
+    this.#state = {
+      title: loaded.title,
+      access: loaded.access,
+      status: 'saved',
+      savedAt: null,
+      collaborators: [],
+    };
   }
 
   /** Starts saving changes and listening for others'. */
@@ -170,6 +181,12 @@ export class SyncClient {
       this.#setState({ title: before });
       throw error;
     }
+  }
+
+  /** Who has access was changed here: tells everyone with the document open to look again. */
+  sharingChanged() {
+    this.#live?.changed();
+    void this.#pull();
   }
 
   /** A new name (the server has it): others see it once the live channel reconnects. */
@@ -234,6 +251,8 @@ export class SyncClient {
       if (isAxiosError<{ revision: number }>(error) && error.response?.status === 409) {
         // Someone saved first: read their changes, then ours go again.
         this.#waitFor = error.response.data.revision;
+      } else if (isAxiosError(error) && [403, 404].includes(error.response?.status ?? 0)) {
+        this.#denied = true;
       } else {
         this.#failed = true;
         retry = true;
@@ -242,7 +261,7 @@ export class SyncClient {
       this.#saving = false;
     }
     this.#update();
-    if (this.#revision < this.#waitFor) {
+    if (this.#denied || this.#revision < this.#waitFor) {
       void this.#pull();
     } else if (retry) {
       const delay = RETRY_MS[Math.min(this.#retries++, RETRY_MS.length - 1)];
@@ -264,7 +283,7 @@ export class SyncClient {
 
   /** Uploads the document as of the last revision, so loading it doesn't replay every change. */
   async #saveSnapshot(force: boolean) {
-    if (this.#pending.length > 0 || this.#saving) return;
+    if (this.#pending.length > 0 || this.#saving || this.editor.readOnly) return;
     if (this.#revision <= this.#snapshotRevision) {
       // Nothing new to keep, but one without a picture yet gets one.
       if (force && !this.#hasThumbnail) await this.#saveThumbnail().catch(() => {});
@@ -347,12 +366,19 @@ export class SyncClient {
     }
     this.#pulling = true;
     try {
-      const { title, operations } = await loadChanges(this.documentId, this.#revision);
+      const changed = await loadChanges(this.documentId, this.#revision);
       this.#unreachable = false;
-      for (const changes of operations) this.#receive(changes);
-      if (title !== this.#state.title) this.#setState({ title });
-    } catch {
-      this.#unreachable = true;
+      this.#receiveAccess(changed.access);
+      for (const changes of changed.operations) this.#receive(changes);
+      if (changed.title !== this.#state.title) this.#setState({ title: changed.title });
+      if (changed.channelKey !== this.#channelKey) {
+        // Someone's access was taken away: the rest of us meet on another channel.
+        this.#channelKey = changed.channelKey;
+        if (this.#started) this.#connect();
+      }
+    } catch (error) {
+      if (isAxiosError(error) && error.response?.status === 404) this.#receiveAccess(null);
+      else this.#unreachable = true;
     } finally {
       this.#pulling = false;
     }
@@ -363,6 +389,23 @@ export class SyncClient {
     } else {
       this.#schedulePoll();
     }
+  }
+
+  /** What we may do with the document now, which its owner can change while it's open. */
+  #receiveAccess(access: Access | null) {
+    const denied = this.#denied;
+    this.#denied = false;
+    const canEdit = access === 'editor' || access === 'owner';
+    this.editor.readOnly = !canEdit;
+    if (!canEdit && this.#pending.length > 0) {
+      // Changes made here can't be saved any more: show the document without them.
+      clearTimeout(this.#saveTimer);
+      this.#pending = [];
+      this.#sent = 0;
+      if (access) window.location.reload();
+    }
+    if (access !== this.#state.access) this.#setState({ access });
+    if (canEdit && denied) void this.#save();
   }
 
   /** Who else is here: newcomers are shown where we are, and the cursors of those gone go. */

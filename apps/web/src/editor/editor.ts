@@ -121,6 +121,8 @@ export class Editor {
   readonly model: DocModel;
   /** Each change made here, to be saved (see lib/sync.ts). */
   onOps: ((ops: Mutation[]) => void) | null = null;
+  /** Shown to someone who may only view it: selecting and copying work, commands change nothing. */
+  readOnly = false;
   #selection: Selection = { anchor: 1, focus: 1, atLineEnd: false };
   /** Formatting picked with only a caret (Bold, then type): for what's typed next. */
   #pending: StyleMap | null = null;
@@ -525,6 +527,7 @@ export class Editor {
       }
       return sm;
     };
+    if (this.readOnly) return;
     if (from === to) {
       this.#pending = { ...this.#pending, ...explicit(this.model.paragraphEnd(from)) };
       this.#changed();
@@ -668,6 +671,7 @@ export class Editor {
 
   /** Format > Clear formatting: the selection's text formatting, and its paragraphs' layout. */
   clearFormatting() {
+    if (this.readOnly) return;
     const { from, to } = this.range;
     const clearText = Object.fromEntries(TEXT_KEYS.map((key) => [key, null]));
     if (from === to) {
@@ -792,6 +796,7 @@ export class Editor {
   }
 
   #step(from: UndoEntry[], to: UndoEntry[]) {
+    if (this.readOnly) return;
     const entry = from.pop();
     if (!entry) return;
     const selection = this.#selection;
@@ -807,6 +812,7 @@ export class Editor {
     selection: Partial<Selection> & { focus: number },
     options: { typing?: boolean } = {},
   ) {
+    if (this.readOnly) return;
     if (ops.length === 0) {
       this.setSelection(selection);
       return;

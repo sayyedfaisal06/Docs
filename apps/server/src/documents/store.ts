@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 
 import type { Database } from '../db/database.js';
+import type { Access, Role } from './access.js';
 
 export interface DocumentSummary {
   id: string;
@@ -9,6 +10,21 @@ export interface DocumentSummary {
   updatedAt: number;
   /** When its thumbnail (a picture of its first page, for the home page) was saved, if it has one. */
   thumbnailAt: number | null;
+}
+
+/** A document as someone's home page lists it. */
+export interface ListedDocument extends DocumentSummary {
+  /** What they may do with it. */
+  access: Access;
+  ownerName: string;
+  /** Someone besides its owner has access. */
+  shared: boolean;
+}
+
+/** Who has access to a document. */
+export interface Sharing {
+  owner: { id: string; name: string; email: string };
+  people: { id: string; name: string; email: string; role: Role }[];
 }
 
 export interface Document extends DocumentSummary {
@@ -22,6 +38,8 @@ export interface Document extends DocumentSummary {
   snapshot: string | null;
   snapshotRevision: number;
 }
+
+export type DocumentHead = Pick<Document, 'title' | 'revision' | 'channelKey'>;
 
 /** A saved bundle of edits (the client's mutations, stored as JSON text). */
 export interface DocumentOperation {
@@ -51,22 +69,76 @@ export class DocumentStore {
     this.#db = db;
   }
 
-  /** Someone's documents, latest first. */
-  list(ownerId: string): Promise<DocumentSummary[]> {
+  /** The documents someone owns and those shared with them, latest first. */
+  list(userId: string): Promise<ListedDocument[]> {
     return this.#db.query(
-      `SELECT ${SUMMARY_COLUMNS} FROM documents d
+      `SELECT ${SUMMARY_COLUMNS}, u.name AS "ownerName", COALESCE(s.role, 'owner') AS access,
+              EXISTS (SELECT 1 FROM document_shares WHERE document_id = d.id) AS shared
+       FROM documents d
+       JOIN users u ON u.id = d.owner_id
+       LEFT JOIN document_shares s ON s.document_id = d.id AND s.user_id = $1
        LEFT JOIN document_thumbnails t ON t.document_id = d.id
-       WHERE d.owner_id = $1 ORDER BY d.updated_at DESC`,
-      [ownerId],
+       WHERE d.id IN (
+         SELECT id FROM documents WHERE owner_id = $1
+         UNION ALL
+         SELECT document_id FROM document_shares WHERE user_id = $1
+       )
+       ORDER BY d.updated_at DESC`,
+      [userId],
     );
   }
 
-  /** Whether someone may open a document: it's theirs (false too when there's no such document). */
-  async owns(id: string, userId: string): Promise<boolean> {
-    const rows = await this.#db.query('SELECT 1 FROM documents WHERE id = $1 AND owner_id = $2', [
-      id,
-      userId,
-    ]);
+  /** What someone may do with a document: null for nothing, or if there's no such document. */
+  async access(id: string, userId: string): Promise<Access | null> {
+    const [row] = await this.#db.query<{ access: Access | null }>(
+      `SELECT CASE WHEN d.owner_id = $2 THEN 'owner' ELSE s.role END AS access
+       FROM documents d
+       LEFT JOIN document_shares s ON s.document_id = d.id AND s.user_id = $2
+       WHERE d.id = $1`,
+      [id, userId],
+    );
+    return row?.access ?? null;
+  }
+
+  async sharing(id: string): Promise<Sharing | undefined> {
+    const [owner] = await this.#db.query<Sharing['owner']>(
+      `SELECT u.id, u.name, u.email FROM documents d JOIN users u ON u.id = d.owner_id
+       WHERE d.id = $1`,
+      [id],
+    );
+    if (!owner) return undefined;
+    const people = await this.#db.query<Sharing['people'][number]>(
+      `SELECT u.id, u.name, u.email, s.role
+       FROM document_shares s JOIN users u ON u.id = s.user_id
+       WHERE s.document_id = $1 ORDER BY s.created_at, u.email`,
+      [id],
+    );
+    return { owner, people };
+  }
+
+  /** Shares a document with an account, or changes its role. */
+  async share(id: string, userId: string, role: Role): Promise<void> {
+    await this.#db.query(
+      `INSERT INTO document_shares (document_id, user_id, role, created_at)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (document_id, user_id) DO UPDATE SET role = excluded.role`,
+      [id, userId, role, Date.now()],
+    );
+  }
+
+  /**
+   * Takes someone's access away. The document's live channel is renamed in the same statement, as
+   * they know its name and could go on listening to who's here; the others are told the new one.
+   */
+  async unshare(id: string, userId: string): Promise<boolean> {
+    const rows = await this.#db.query(
+      `WITH removed AS (
+         DELETE FROM document_shares WHERE document_id = $1 AND user_id = $2 RETURNING document_id
+       )
+       UPDATE documents SET channel_key = $3 FROM removed
+       WHERE documents.id = removed.document_id RETURNING documents.id`,
+      [id, userId, randomId()],
+    );
     return rows.length > 0;
   }
 
@@ -92,10 +164,10 @@ export class DocumentStore {
     return document;
   }
 
-  /** A document's title and latest revision: all that's needed to tell whether anything changed. */
-  async head(id: string): Promise<{ title: string; revision: number } | undefined> {
-    const [head] = await this.#db.query<{ title: string; revision: number }>(
-      'SELECT title, revision FROM documents WHERE id = $1',
+  /** A document's title, latest revision and channel: enough to tell whether anything changed. */
+  async head(id: string): Promise<DocumentHead | undefined> {
+    const [head] = await this.#db.query<DocumentHead>(
+      'SELECT title, revision, channel_key AS "channelKey" FROM documents WHERE id = $1',
       [id],
     );
     return head;

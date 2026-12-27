@@ -4,16 +4,33 @@ import type { FormEvent, ReactNode } from 'react';
 import { useId, useRef, useState } from 'react';
 import { AccountButton } from '@inkwell/ui/AccountButton';
 import { Icon } from '@inkwell/ui/Icon';
+import { currentUser } from '@inkwell/ui/user';
 
-import { createDocument, deleteDocument, renameDocument, thumbnailUrl } from '../lib/documents.ts';
-import type { DocumentSummary } from '../lib/documents.ts';
+import {
+  createDocument,
+  deleteDocument,
+  renameDocument,
+  thumbnailUrl,
+  unsharePerson,
+} from '../lib/documents.ts';
+import type { ListedDocument } from '../lib/documents.ts';
 import { forgetOpened, openedTimes } from '../lib/recent.ts';
 import { documentsQuery } from './documents-query.ts';
 import styles from './Home.module.css';
 import { Logo } from './Logo.tsx';
+import { ShareDialog } from './ShareDialog.tsx';
 
 type Sort = 'opened' | 'modified' | 'title';
 type View = 'grid' | 'list';
+type Filter = 'all' | 'owned' | 'shared';
+
+const FILTERS: { value: Filter; label: string; empty: string }[] = [
+  { value: 'all', label: 'All', empty: 'No documents yet.' },
+  { value: 'owned', label: 'Owned by me', empty: 'You haven’t made any documents yet.' },
+  { value: 'shared', label: 'Shared with me', empty: 'Nothing has been shared with you yet.' },
+];
+const inFilter = (document: ListedDocument, filter: Filter) =>
+  filter === 'all' || (document.access === 'owner') === (filter === 'owned');
 
 const SORTS: { value: Sort; label: string }[] = [
   { value: 'opened', label: 'Last opened by me' },
@@ -65,7 +82,7 @@ function period(time: number): string {
 }
 
 interface Entry {
-  document: DocumentSummary;
+  document: ListedDocument;
   /** When it was last opened in this browser, or changed (by anyone). */
   time: number;
   label: string;
@@ -85,8 +102,10 @@ export function Home() {
   const [sort, setSort] = useState<Sort>(() =>
     stored(SORT_KEY, ['opened', 'modified', 'title'], 'opened'),
   );
-  const [renaming, setRenaming] = useState<DocumentSummary | null>(null);
-  const [removing, setRemoving] = useState<DocumentSummary | null>(null);
+  const [renaming, setRenaming] = useState<ListedDocument | null>(null);
+  const [removing, setRemoving] = useState<ListedDocument | null>(null);
+  const [sharing, setSharing] = useState<ListedDocument | null>(null);
+  const [filter, setFilter] = useState<Filter>('all');
   const sortMenuId = useId();
   const [opened] = useState(openedTimes);
 
@@ -101,14 +120,16 @@ export function Home() {
     onSettled: invalidate,
   });
   const remove = useMutation({
-    mutationFn: (id: string) => deleteDocument(id),
-    onSuccess: (_result, id) => forgetOpened(id),
+    // One shared with me only goes from my list.
+    mutationFn: ({ id, access }: ListedDocument) =>
+      access === 'owner' ? deleteDocument(id) : unsharePerson(id, currentUser().id),
+    onSuccess: (_result, { id }) => forgetOpened(id),
     onSettled: invalidate,
   });
 
   const query = search.trim().toLowerCase();
   const entries: Entry[] = documents
-    .filter((d) => d.title.toLowerCase().includes(query))
+    .filter((d) => inFilter(d, filter) && d.title.toLowerCase().includes(query))
     .map((document) => {
       const openedAt = sort === 'opened' ? opened[document.id] : undefined;
       const time = openedAt ?? document.updatedAt;
@@ -238,14 +259,39 @@ export function Home() {
           </PopoverMenu>
         </div>
 
+        <div className={styles.filters} role="group" aria-label="Show documents">
+          {FILTERS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              className={styles.filter}
+              aria-pressed={filter === option.value}
+              onClick={() => setFilter(option.value)}
+            >
+              {option.label}
+              <span className={styles.count}>
+                {documents.filter((d) => inFilter(d, option.value)).length}
+              </span>
+            </button>
+          ))}
+        </div>
+
+        {(rename.isError || remove.isError) && (
+          <p className={styles.error} role="alert">
+            That didn&apos;t work. Check your connection and try again.
+          </p>
+        )}
         {entries.length === 0 && (
           <p className={styles.empty}>
-            {query ? 'No documents match your search.' : 'No documents yet.'}
+            {query
+              ? 'No documents match your search.'
+              : FILTERS.find((option) => option.value === filter)?.empty}
           </p>
         )}
         {view === 'list' && entries.length > 0 && (
           <div className={styles.listHeader} aria-hidden="true">
             <span>Name</span>
+            <span>Owner</span>
             <span>{sort === 'opened' ? 'Last opened by me' : 'Last modified'}</span>
           </div>
         )}
@@ -260,6 +306,7 @@ export function Home() {
                   view={view}
                   onRename={() => setRenaming(entry.document)}
                   onRemove={() => setRemoving(entry.document)}
+                  onShare={() => setSharing(entry.document)}
                 />
               ))}
             </ul>
@@ -276,11 +323,24 @@ export function Home() {
       )}
       {removing && (
         <ConfirmDialog
-          title="Remove document?"
-          message={`"${removing.title}" will be deleted for everyone. This can't be undone.`}
-          action="Remove"
+          title={removing.access === 'owner' ? 'Delete document?' : 'Remove from your list?'}
+          message={
+            removing.access === 'owner'
+              ? `"${removing.title}" will be deleted for everyone. This can't be undone.`
+              : `You'll lose access to "${removing.title}" until ${removing.ownerName} shares it with you again.`
+          }
+          action={removing.access === 'owner' ? 'Delete' : 'Remove'}
           onClose={() => setRemoving(null)}
-          onConfirm={() => remove.mutate(removing.id)}
+          onConfirm={() => remove.mutate(removing)}
+        />
+      )}
+      {sharing && (
+        <ShareDialog
+          documentId={sharing.id}
+          title={sharing.title}
+          canShare={sharing.access === 'owner'}
+          onChange={() => void invalidate()}
+          onClose={() => setSharing(null)}
         />
       )}
     </div>
@@ -293,13 +353,18 @@ function DocumentItem({
   view,
   onRename,
   onRemove,
+  onShare,
 }: {
   entry: Entry;
   view: View;
   onRename: () => void;
   onRemove: () => void;
+  onShare: () => void;
 }) {
   const { document, label } = entry;
+  const owned = document.access === 'owner';
+  const canEdit = document.access !== 'viewer';
+  const sharedBy = `${canEdit ? 'Can edit' : 'View only'} · from ${document.ownerName}`;
   const menuId = useId();
   const [failed, setFailed] = useState(false);
   const image = failed ? null : thumbnailUrl(document);
@@ -309,7 +374,7 @@ function DocumentItem({
       params={{ documentId: document.id }}
       preload={false}
       className={styles.itemLink}
-      aria-label={`${document.title}, ${label}`}
+      aria-label={`${document.title}, ${owned ? '' : `${sharedBy}, `}${label}`}
     />
   );
   const menu = (
@@ -327,18 +392,34 @@ function DocumentItem({
       <PopoverMenu id={menuId} label={`Actions for ${document.title}`} align="end">
         {(close) => (
           <>
-            <button
-              type="button"
-              role="menuitem"
-              className={styles.menuItem}
-              onClick={() => {
-                close();
-                onRename();
-              }}
-            >
-              <Icon name="drive_file_rename_outline" />
-              Rename
-            </button>
+            {canEdit && (
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.menuItem}
+                onClick={() => {
+                  close();
+                  onShare();
+                }}
+              >
+                <Icon name="group" />
+                Share
+              </button>
+            )}
+            {canEdit && (
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.menuItem}
+                onClick={() => {
+                  close();
+                  onRename();
+                }}
+              >
+                <Icon name="drive_file_rename_outline" />
+                Rename
+              </button>
+            )}
             <button
               type="button"
               role="menuitem"
@@ -349,7 +430,7 @@ function DocumentItem({
               }}
             >
               <Icon name="delete" />
-              Remove
+              {owned ? 'Delete' : 'Remove from my list'}
             </button>
             <button
               type="button"
@@ -377,6 +458,10 @@ function DocumentItem({
           <Logo size={24} />
         </span>
         <span className={styles.itemTitle}>{document.title}</span>
+        <span className={styles.itemMeta}>
+          {owned ? 'me' : `${document.ownerName}${canEdit ? '' : ' · View only'}`}
+          {owned && document.shared && ' · Shared'}
+        </span>
         <span className={styles.itemMeta}>{shortTime(entry.time)}</span>
         {menu}
       </li>
@@ -390,6 +475,9 @@ function DocumentItem({
       </span>
       <span className={styles.cardBody}>
         <span className={styles.itemTitle}>{document.title}</span>
+        <span className={styles.itemMeta} title={owned ? undefined : sharedBy}>
+          {owned ? (document.shared ? 'Owned by me · Shared' : 'Owned by me') : sharedBy}
+        </span>
         <span className={styles.cardMeta}>
           <Logo size={16} />
           <span className={styles.itemMeta}>{label}</span>
@@ -492,7 +580,7 @@ function RenameDialog({
   onClose,
   onRename,
 }: {
-  document: DocumentSummary;
+  document: ListedDocument;
   onClose: () => void;
   onRename: (title: string) => void;
 }) {

@@ -1,5 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { currentUser } from '@inkwell/ui/user';
 
 import { DocumentLayout } from '../components/DocumentLayout.tsx';
@@ -46,6 +46,8 @@ function Document({ loaded }: { loaded: LoadedDocument }) {
     };
   }, [sync]);
 
+  const lost = useSyncExternalStore(sync.subscribe, () => sync.getState().access === null);
+  if (lost) return <OpenError lost />;
   return (
     <DocumentProvider sync={sync}>
       <DocumentLayout />

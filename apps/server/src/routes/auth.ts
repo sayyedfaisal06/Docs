@@ -4,15 +4,11 @@ import { z } from 'zod';
 
 import type { Env } from '../config/env.js';
 import type { User, UserStore } from '../auth/users.js';
+import { emailSchema } from '../lib/email.js';
 import { HttpError } from '../lib/http-error.js';
 import { cookie, requireUser, SESSION_COOKIE, userOf } from '../middleware/auth.js';
 import { createRateLimiter } from '../middleware/rate-limit.js';
 
-const emailSchema = z
-  .string()
-  .trim()
-  .toLowerCase()
-  .pipe(z.email({ error: 'Enter a valid email address' }).max(254));
 const nameSchema = z.string().trim().min(1, 'Enter your name').max(100);
 const passwordSchema = z
   .string()

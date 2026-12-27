@@ -83,6 +83,15 @@ export class UserStore {
     return row && matches ? { id: row.id, email: row.email, name: row.name } : null;
   }
 
+  /** The account with this email, if there is one. */
+  async byEmail(email: string): Promise<User | undefined> {
+    const [user] = await this.#db.query<User>(
+      'SELECT id, email, name FROM users WHERE email = $1',
+      [email],
+    );
+    return user;
+  }
+
   async rename(id: string, name: string): Promise<User | undefined> {
     const [user] = await this.#db.query<User>(
       'UPDATE users SET name = $2 WHERE id = $1 RETURNING id, email, name',
