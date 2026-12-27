@@ -8,14 +8,14 @@ const app = newApp();
 
 describe('app', () => {
   it('responds to health checks', async () => {
-    const res = await request(app).get('/health');
+    const res = await request(app).get('/api/health');
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ status: 'ok' });
   });
 
   it('sets security headers and hides the framework', async () => {
-    const res = await request(app).get('/health');
+    const res = await request(app).get('/api/health');
 
     expect(res.headers['x-content-type-options']).toBe('nosniff');
     expect(res.headers['content-security-policy']).toBeDefined();
@@ -23,8 +23,8 @@ describe('app', () => {
   });
 
   it('generates a request ID, or reuses an incoming one', async () => {
-    const generated = await request(app).get('/health');
-    const forwarded = await request(app).get('/health').set('X-Request-Id', 'abc-123');
+    const generated = await request(app).get('/api/health');
+    const forwarded = await request(app).get('/api/health').set('X-Request-Id', 'abc-123');
 
     expect(generated.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
     expect(forwarded.headers['x-request-id']).toBe('abc-123');
@@ -72,8 +72,8 @@ describe('app', () => {
   it('does not rate limit health checks', async () => {
     const limited = newApp({ RATE_LIMIT_MAX: 1 });
 
-    await request(limited).get('/health');
-    const res = await request(limited).get('/health');
+    await request(limited).get('/api/health');
+    const res = await request(limited).get('/api/health');
 
     expect(res.status).toBe(200);
   });

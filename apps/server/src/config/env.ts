@@ -1,7 +1,10 @@
 import { z } from 'zod';
 
 const envSchema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  /** Production on Vercel (previews too: they're served over HTTPS), even if it isn't said. */
+  NODE_ENV: z
+    .enum(['development', 'test', 'production'])
+    .default(process.env.VERCEL ? 'production' : 'development'),
   HOST: z.string().default('127.0.0.1'),
   /** Not PORT: tools that run the web app set that for everything they start. */
   API_PORT: z.coerce.number().int().positive().default(4000),

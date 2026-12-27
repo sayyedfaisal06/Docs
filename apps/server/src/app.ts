@@ -36,7 +36,7 @@ export function createApp(config: Env, services: AppServices) {
   app.use(compression());
 
   // Mounted before the rate limiter so load balancer probes are never throttled.
-  app.use('/health', healthRouter);
+  app.use('/api/health', healthRouter);
 
   // Signing up and in (with its own, low limit on attempts).
   app.use('/api/auth', express.json({ limit: '10kb' }), createAuthRouter(services.users, config));
